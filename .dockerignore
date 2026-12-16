@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+data/
+assets/
+sessions/
+MODELS/*
+!MODELS/README.md
+!MODELS/default.png
+tests/

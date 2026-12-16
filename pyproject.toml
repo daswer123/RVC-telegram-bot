@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=75.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mr-parodist"
+version = "2.0.0"
+description = "Mr. Parodist v2.0 — 100% local open-source RVC + Silero TTS + AI Cover Telegram Bot"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10,<3.11"
+authors = [{ name = "daswer123" }]
+
+[project.scripts]
+parodist-bot = "parodist.main:run"
+parodist-bootstrap = "scripts.bootstrap:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]

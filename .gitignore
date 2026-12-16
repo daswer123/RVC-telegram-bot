@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & local config
+.env
+
+# Runtime data & downloaded weights
+data/
+assets/
+sessions/
+tmp/
+*.db
+*.db-wal
+*.db-shm
+
+# User voice models (keep MODELS/README.md and MODELS/default.png)
+MODELS/*
+!MODELS/README.md
+!MODELS/default.png
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
