@@ -15,7 +15,9 @@ from parodist.bot.context import AppContext
 from parodist.bot.handlers import build_root_router
 from parodist.bot.middlewares import AppContextMiddleware
 from parodist.config import Settings
-from parodist.engines.rvc import RVCEngine
+from parodist.engines.router import VoiceConversionRouter
+from parodist.engines.rvc import RVCAdapter
+from parodist.engines.seed_vc import SeedVCAdapter
 from parodist.engines.separator import AudioSeparatorEngine
 from parodist.engines.silero import SileroTTSEngine
 from parodist.queue import JobQueue
@@ -42,17 +44,45 @@ async def _run_async() -> None:
         from scripts.bootstrap import ensure_base_assets
 
         logger.info("AUTO_BOOTSTRAP=true — verifying base weights...")
-        await asyncio.to_thread(ensure_base_assets, settings)
+        await asyncio.to_thread(
+            ensure_base_assets,
+            settings,
+            include_uvr=True,
+            include_en_tts=False,
+            include_seed_vc=settings.enable_seed_vc,
+        )
 
     device = settings.resolve_device()
     is_half = settings.resolve_is_half(device)
-    logger.info("Starting Mr. Parodist v%s on device=%s (is_half=%s)", __version__, device, is_half)
+    logger.info(
+        "Starting Mr. Parodist v%s on device=%s (is_half=%s, seed_vc=%s)",
+        __version__,
+        device,
+        is_half,
+        settings.enable_seed_vc,
+    )
 
     db = Database(settings.db_path)
     await db.init()
 
     catalog = ModelsCatalog(settings.models_dir)
-    logger.info("Models catalog loaded: %d voice models in %d categories", catalog.total_count, len(catalog.list_categories()))
+    logger.info(
+        "Models catalog loaded: %d RVC voice models in %d categories",
+        catalog.total_count,
+        len(catalog.list_categories()),
+    )
+
+    rvc_adapter = RVCAdapter(settings.models_dir, device=device, is_half=is_half)
+    seed_vc_adapter = (
+        SeedVCAdapter(
+            assets_dir=settings.seed_vc_assets_dir,
+            device=device,
+            is_half=is_half,
+            model_preset=settings.seed_vc_model,
+        )
+        if settings.enable_seed_vc
+        else None
+    )
 
     app = AppContext(
         settings=settings,
@@ -62,7 +92,7 @@ async def _run_async() -> None:
             max_concurrent=settings.max_concurrent_jobs,
             max_per_user=settings.max_user_queue,
         ),
-        rvc=RVCEngine(settings.models_dir, device=device, is_half=is_half),
+        vc=VoiceConversionRouter(rvc=rvc_adapter, seed_vc=seed_vc_adapter),
         silero=SileroTTSEngine(settings.silero_assets_dir, default_ru_model=settings.silero_ru_model),
         separator=AudioSeparatorEngine(settings.uvr_assets_dir, use_autocast=is_half),
         resolved_device=device,
@@ -84,8 +114,8 @@ async def _run_async() -> None:
         [
             BotCommand(command="menu", description="Главное меню"),
             BotCommand(command="separate", description="Разделить трек на вокал и минус"),
-            BotCommand(command="reload", description="Обновить список голосовых моделей"),
-            BotCommand(command="status", description="Статус очереди и устройства"),
+            BotCommand(command="reload", description="Обновить список RVC моделей"),
+            BotCommand(command="status", description="Статус очереди, VRAM и устройства"),
             BotCommand(command="reset", description="Сбросить настройки"),
             BotCommand(command="help", description="Справка"),
         ]
@@ -95,6 +125,7 @@ async def _run_async() -> None:
         logger.info("Bot polling started.")
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        app.vc.unload_all()
         await db.close()
         await bot.session.close()
 

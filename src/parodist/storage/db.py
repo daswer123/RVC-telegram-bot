@@ -8,6 +8,15 @@ from typing import Any
 import aiosqlite
 
 
+@dataclass(frozen=True)
+class VoiceReference:
+    id: int
+    user_id: int
+    name: str
+    file_path: Path
+    duration_sec: float
+
+
 @dataclass
 class EffectSettings:
     highpass_on: bool = False
@@ -48,12 +57,18 @@ class EffectSettings:
 
 @dataclass
 class UserSettings:
-    # Selected character ID ("Category/CharName")
+    # Active voice conversion engine: "rvc" or "seed_vc"
+    engine: str = "rvc"
+
+    # Selected RVC character ID ("Category/CharName")
     character_id: str | None = None
+
+    # Selected Seed-VC zero-shot reference ID
+    reference_id: int | None = None
 
     # RVC parameters
     pitch: int = 0
-    f0_method: str = "rmvpe"  # rmvpe | rmvpe+ | crepe | harvest | pm
+    f0_method: str = "rmvpe"  # rmvpe | harvest | crepe | pm
     crepe_hop_length: int = 128
     index_rate: float = 0.65
     filter_radius: int = 3
@@ -62,6 +77,12 @@ class UserSettings:
     f0_min: float = 50.0
     f0_max: float = 1100.0
     autotune: bool = False
+
+    # Seed-VC parameters (44.1 kHz singing & zero-shot VC)
+    seed_diffusion_steps: int = 30  # 15 (fast) | 30 (balanced) | 50 (studio)
+    seed_cfg_rate: float = 0.7
+    seed_auto_f0_adjust: bool = True
+    seed_semi_tone_shift: int = 0
 
     # Output format for voice messages: "voice" (ogg/opus) or "audio" (mp3)
     output_format: str = "voice"
@@ -96,7 +117,7 @@ class UserSettings:
 
 
 class Database:
-    """Lightweight async SQLite storage for user settings and presets."""
+    """Lightweight async SQLite storage for user settings, presets, and Seed-VC references."""
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
@@ -122,6 +143,19 @@ class Database:
                 user_id INTEGER NOT NULL,
                 name TEXT NOT NULL,
                 settings_json TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, name)
+            )
+            """
+        )
+        await self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS voice_references (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                duration_sec REAL NOT NULL DEFAULT 0.0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(user_id, name)
             )
@@ -171,6 +205,8 @@ class Database:
         await self.save_settings(user_id, fresh)
         return fresh
 
+    # --- Presets ---
+
     async def save_preset(self, user_id: int, name: str, settings: UserSettings) -> None:
         payload = json.dumps(settings.to_dict(), ensure_ascii=False)
         await self.conn.execute(
@@ -210,3 +246,80 @@ class Database:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
+
+    # --- Seed-VC Voice References ---
+
+    async def add_reference(
+        self, user_id: int, name: str, file_path: Path, duration_sec: float
+    ) -> VoiceReference:
+        clean_name = name.strip()[:40]
+        await self.conn.execute(
+            """
+            INSERT INTO voice_references (user_id, name, file_path, duration_sec)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, name) DO UPDATE SET
+                file_path = excluded.file_path,
+                duration_sec = excluded.duration_sec
+            """,
+            (user_id, clean_name, str(file_path), float(duration_sec)),
+        )
+        await self.conn.commit()
+        async with self.conn.execute(
+            "SELECT id, user_id, name, file_path, duration_sec FROM voice_references WHERE user_id = ? AND name = ?",
+            (user_id, clean_name),
+        ) as cursor:
+            row = await cursor.fetchone()
+        assert row is not None
+        return VoiceReference(
+            id=int(row[0]),
+            user_id=int(row[1]),
+            name=str(row[2]),
+            file_path=Path(row[3]),
+            duration_sec=float(row[4]),
+        )
+
+    async def list_references(self, user_id: int) -> list[VoiceReference]:
+        async with self.conn.execute(
+            "SELECT id, user_id, name, file_path, duration_sec FROM voice_references WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            VoiceReference(
+                id=int(r[0]),
+                user_id=int(r[1]),
+                name=str(r[2]),
+                file_path=Path(r[3]),
+                duration_sec=float(r[4]),
+            )
+            for r in rows
+        ]
+
+    async def get_reference(self, user_id: int, ref_id: int | None) -> VoiceReference | None:
+        if ref_id is None:
+            return None
+        async with self.conn.execute(
+            "SELECT id, user_id, name, file_path, duration_sec FROM voice_references WHERE user_id = ? AND id = ?",
+            (user_id, ref_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if not row:
+            return None
+        return VoiceReference(
+            id=int(row[0]),
+            user_id=int(row[1]),
+            name=str(row[2]),
+            file_path=Path(row[3]),
+            duration_sec=float(row[4]),
+        )
+
+    async def delete_reference(self, user_id: int, ref_id: int) -> Path | None:
+        ref = await self.get_reference(user_id, ref_id)
+        if ref is None:
+            return None
+        await self.conn.execute(
+            "DELETE FROM voice_references WHERE user_id = ? AND id = ?",
+            (user_id, ref_id),
+        )
+        await self.conn.commit()
+        return ref.file_path

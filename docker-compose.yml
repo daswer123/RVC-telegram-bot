@@ -16,6 +16,7 @@ services:
       MODELS_DIR: /app/MODELS
       ASSETS_DIR: /app/assets
       DATA_DIR: /app/data
+      HF_HUB_CACHE: /app/assets/seed_vc/hf_cache
     volumes:
       - ./MODELS:/app/MODELS
       - ./assets:/app/assets
@@ -46,6 +47,7 @@ services:
       MODELS_DIR: /app/MODELS
       ASSETS_DIR: /app/assets
       DATA_DIR: /app/data
+      HF_HUB_CACHE: /app/assets/seed_vc/hf_cache
     volumes:
       - ./MODELS:/app/MODELS
       - ./assets:/app/assets

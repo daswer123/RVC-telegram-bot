@@ -27,6 +27,8 @@ PARAM_SPECS: dict[str, tuple[str, float, float, type]] = {
     "speech_speed": ("Скорость речи (от 0.5 до 2.0, по умолчанию 1.0)", 0.5, 2.0, float),
     "vocal_volume_db": ("Громкость вокала в AI-кавере (dB, от -15 до +15)", -15.0, 15.0, float),
     "instrumental_volume_db": ("Громкость минуса в AI-кавере (dB, от -15 до +15)", -15.0, 15.0, float),
+    "seed_semi_tone_shift": ("Seed-VC сдвиг тона (полутоны, от -24 до +24, напр. 0 или +2)", -24, 24, int),
+    "seed_cfg_rate": ("Seed-VC CFG Rate — похожесть на референс (от 0.0 до 1.0, обычно 0.7)", 0.0, 1.0, float),
 }
 
 
@@ -141,6 +143,15 @@ async def msg_param_value(message: Message, state: FSMContext, app: AppContext) 
         await message.answer(
             f"✅ Сохранено: <b>{param}</b> = <code>{val}</code>\n\n" + _cover_menu_text(s),
             reply_markup=cover_menu_kb(s),
+        )
+    elif param in ("seed_semi_tone_shift", "seed_cfg_rate"):
+        from parodist.bot.handlers.seed_vc import render_seed_settings_text
+        from parodist.bot.keyboards import seed_vc_settings_kb
+
+        await message.answer(
+            f"✅ Сохранено: <b>{param}</b> = <code>{val}</code>\n\n"
+            + render_seed_settings_text(s, app.settings.seed_vc_model),
+            reply_markup=seed_vc_settings_kb(s),
         )
     else:
         await message.answer(

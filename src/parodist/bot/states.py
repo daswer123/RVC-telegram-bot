@@ -7,7 +7,7 @@ class BotStates(StatesGroup):
     # Character search
     waiting_search_query = State()
 
-    # Numeric parameter input
+    # Numeric parameter input (RVC & Seed-VC & Cover)
     waiting_param_value = State()
 
     # Silero TTS text input
@@ -15,6 +15,10 @@ class BotStates(StatesGroup):
 
     # Preset name input
     waiting_preset_name = State()
+
+    # Seed-VC reference upload
+    waiting_ref_audio = State()
+    waiting_ref_name = State()
 
     # Separate audio mode (wait for audio/voice/youtube)
     waiting_separate_media = State()

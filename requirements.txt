@@ -11,6 +11,15 @@ Pillow==11.1.0
 setuptools==75.8.0
 rvc-python==0.1.5
 
+# Seed-VC Runtime Dependencies (seed-vc==0.4.3 itself is installed with --no-deps
+# so its training-only hydra-core==1.3.2 does not conflict with rvc-python/fairseq)
+munch==4.0.0
+transformers==4.46.3
+huggingface-hub==0.28.1
+accelerate==1.3.0
+pyloudnorm==0.1.1
+matplotlib==3.9.4
+
 # Clean Audio Separation (UVR5 / MDX / Demucs)
 audio-separator==0.28.5
 

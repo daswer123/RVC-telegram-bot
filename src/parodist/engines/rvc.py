@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 from pathlib import Path
@@ -8,7 +9,6 @@ import torch
 
 logger = logging.getLogger(__name__)
 
-# Valid f0 methods supported by rvc-python
 SUPPORTED_F0_METHODS = {"rmvpe", "harvest", "crepe", "pm"}
 
 
@@ -23,12 +23,11 @@ def detect_rvc_version(pth_path: Path) -> str:
         return "v2"
 
 
-class RVCEngine:
-    """Clean, thread-safe RVC voice conversion adapter built on top of `rvc-python`."""
+class RVCAdapter:
+    """Clean, thread-safe RVC adapter built on top of `rvc-python` with explicit VRAM unloading."""
 
     def __init__(self, models_dir: Path, device: str, is_half: bool = True) -> None:
         self.models_dir = models_dir
-        # rvc-python expects 'cuda:0' or 'cpu:0'
         if device == "cpu":
             self.device = "cpu:0"
         elif device == "cuda":
@@ -39,6 +38,10 @@ class RVCEngine:
         self._lock = threading.Lock()
         self._rvc = None
         self._loaded_pth: Path | None = None
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._rvc is not None
 
     def _ensure_rvc(self):
         if self._rvc is None:
@@ -52,6 +55,21 @@ class RVCEngine:
             if hasattr(self._rvc, "config"):
                 self._rvc.config.is_half = self.is_half and self.device.startswith("cuda")
         return self._rvc
+
+    def unload(self) -> None:
+        """Unload RVC models from memory and release CUDA VRAM."""
+        with self._lock:
+            if self._rvc is not None:
+                logger.info("Unloading RVC engine to free memory/VRAM...")
+                try:
+                    self._rvc.unload_model()
+                except Exception:
+                    pass
+                self._rvc = None
+                self._loaded_pth = None
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
 
     def convert(
         self,
@@ -94,3 +112,7 @@ class RVCEngine:
             output_wav.parent.mkdir(parents=True, exist_ok=True)
             rvc.infer_file(str(input_wav), str(output_wav))
             return output_wav
+
+
+# Backward-compatible alias
+RVCEngine = RVCAdapter

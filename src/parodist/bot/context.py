@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from parodist.config import Settings
-from parodist.engines.rvc import RVCEngine
+from parodist.engines.router import VoiceConversionRouter
 from parodist.engines.separator import AudioSeparatorEngine
 from parodist.engines.silero import SileroTTSEngine
 from parodist.queue import JobQueue
@@ -17,7 +17,7 @@ class AppContext:
     db: Database
     catalog: ModelsCatalog
     queue: JobQueue
-    rvc: RVCEngine
+    vc: VoiceConversionRouter
     silero: SileroTTSEngine
     separator: AudioSeparatorEngine
     resolved_device: str

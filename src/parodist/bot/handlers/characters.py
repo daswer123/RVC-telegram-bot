@@ -21,7 +21,9 @@ router = Router(name="characters")
 async def _announce_character(message: Message, app: AppContext, user_id: int, char: CharacterModel) -> None:
     s = await app.db.get_settings(user_id)
     s.character_id = char.id
+    s.engine = "rvc"
     await app.db.save_settings(user_id, s)
+    ref = await app.db.get_reference(user_id, s.reference_id)
 
     gender_hint = {
         "male": "Мужской голос",
@@ -58,8 +60,8 @@ async def _announce_character(message: Message, app: AppContext, user_id: int, c
             pass
 
     await message.answer(
-        render_home_text(app, s, char),
-        reply_markup=main_menu_kb(s, char),
+        render_home_text(app, s, char, ref),
+        reply_markup=main_menu_kb(s, char, ref, seed_vc_enabled=app.vc.seed_vc_enabled),
     )
 
 

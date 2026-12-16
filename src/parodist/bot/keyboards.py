@@ -3,34 +3,123 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from parodist.storage.db import EffectSettings, UserSettings
+from parodist.storage.db import EffectSettings, UserSettings, VoiceReference
 from parodist.storage.models_catalog import CharacterModel
 
 PAGE_SIZE = 8
 
 
-def main_menu_kb(settings: UserSettings, char: CharacterModel | None) -> InlineKeyboardMarkup:
-    char_label = char.name if char else "Не выбран"
+def main_menu_kb(
+    settings: UserSettings,
+    char: CharacterModel | None,
+    ref: VoiceReference | None = None,
+    seed_vc_enabled: bool = True,
+) -> InlineKeyboardMarkup:
+    is_seed = seed_vc_enabled and settings.engine == "seed_vc"
     cover_badge = "ВКЛ 🎵" if settings.cover_mode else "ВЫКЛ"
     b = InlineKeyboardBuilder()
-    b.row(InlineKeyboardButton(text=f"🎭 Голос: {char_label}", callback_data="chars:cats:0"))
-    b.row(
-        InlineKeyboardButton(text="🔍 Поиск голоса", callback_data="chars:search"),
-        InlineKeyboardButton(text="🗣 Озвучить текст", callback_data="tts:menu"),
-    )
+
+    if seed_vc_enabled:
+        engine_label = (
+            "✨ Движок: Seed-VC (Zero-Shot 44k)" if is_seed else "🧠 Движок: RVC (.pth модели)"
+        )
+        b.row(InlineKeyboardButton(text=engine_label, callback_data="seed:toggle_engine"))
+
+    if is_seed:
+        ref_label = ref.name if ref else "Не выбран (загрузи 5–20с)"
+        b.row(InlineKeyboardButton(text=f"🎙 Референс: {ref_label}", callback_data="seed:refs"))
+    else:
+        char_label = char.name if char else "Не выбран"
+        b.row(InlineKeyboardButton(text=f"🎭 Голос RVC: {char_label}", callback_data="chars:cats:0"))
+
+    if is_seed:
+        b.row(
+            InlineKeyboardButton(text="➕ Добавить референс", callback_data="seed:ref_add"),
+            InlineKeyboardButton(text="🗣 Озвучить текст", callback_data="tts:menu"),
+        )
+    else:
+        b.row(
+            InlineKeyboardButton(text="🔍 Поиск голоса", callback_data="chars:search"),
+            InlineKeyboardButton(text="🗣 Озвучить текст", callback_data="tts:menu"),
+        )
+
     b.row(
         InlineKeyboardButton(text=f"🎵 AI-кавер: {cover_badge}", callback_data="cover:menu"),
         InlineKeyboardButton(text="🎼 Разделить трек", callback_data="cover:separate"),
     )
-    b.row(
-        InlineKeyboardButton(text="⚙️ Настройки RVC", callback_data="cfg:menu"),
-        InlineKeyboardButton(text="🎛 Эффекты", callback_data="fx:menu"),
-    )
+
+    if is_seed:
+        b.row(
+            InlineKeyboardButton(text="✨ Настройки Seed-VC", callback_data="seed:settings"),
+            InlineKeyboardButton(text="🎛 Эффекты", callback_data="fx:menu"),
+        )
+    else:
+        b.row(
+            InlineKeyboardButton(text="⚙️ Настройки RVC", callback_data="cfg:menu"),
+            InlineKeyboardButton(text="🎛 Эффекты", callback_data="fx:menu"),
+        )
+
     b.row(
         InlineKeyboardButton(text="🛠 Аудио-инструменты", callback_data="tools:menu"),
         InlineKeyboardButton(text="💾 Пресеты", callback_data="presets:menu"),
     )
-    b.row(InlineKeyboardButton(text="🔄 Обновить список моделей", callback_data="sys:reload"))
+    if not is_seed:
+        b.row(InlineKeyboardButton(text="🔄 Обновить список моделей", callback_data="sys:reload"))
+    return b.as_markup()
+
+
+def references_kb(
+    refs: list[VoiceReference], selected_id: int | None
+) -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="➕ Загрузить новый референс (5–20 сек)", callback_data="seed:ref_add"))
+    for ref in refs:
+        mark = "✅ " if ref.id == selected_id else ""
+        dur = f" ({ref.duration_sec:.0f}с)" if ref.duration_sec > 0 else ""
+        b.row(
+            InlineKeyboardButton(text=f"{mark}🎙 {ref.name}{dur}", callback_data=f"seed:ref_pick:{ref.id}"),
+            InlineKeyboardButton(text="🗑", callback_data=f"seed:ref_del:{ref.id}"),
+        )
+    b.row(
+        InlineKeyboardButton(text="✨ Настройки Seed-VC", callback_data="seed:settings"),
+        InlineKeyboardButton(text="🏠 Меню", callback_data="menu:home"),
+    )
+    return b.as_markup()
+
+
+def seed_vc_settings_kb(s: UserSettings) -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    step_btns = []
+    for st, label in ((15, "15 (быстро)"), (30, "30 (баланс)"), (50, "50 (студия)")):
+        mark = "✅ " if s.seed_diffusion_steps == st else ""
+        step_btns.append(
+            InlineKeyboardButton(text=f"{mark}{label}", callback_data=f"seed:steps:{st}")
+        )
+    b.row(*step_btns)
+    b.row(
+        InlineKeyboardButton(
+            text=f"🎯 Авто-питч (F0): {'ВКЛ ✅' if s.seed_auto_f0_adjust else 'ВЫКЛ'}",
+            callback_data="seed:toggle:auto_f0",
+        )
+    )
+    b.row(
+        InlineKeyboardButton(
+            text=f"🎚 Сдвиг тона: {s.seed_semi_tone_shift:+d} ст.",
+            callback_data="cfg:ask:seed_semi_tone_shift",
+        ),
+        InlineKeyboardButton(
+            text=f"🎛 CFG Rate: {s.seed_cfg_rate:.2f}",
+            callback_data="cfg:ask:seed_cfg_rate",
+        ),
+    )
+    b.row(
+        InlineKeyboardButton(
+            text=f"📤 Ответ: {'Голосовое' if s.output_format == 'voice' else 'MP3'}",
+            callback_data="seed:toggle:output_format",
+        ),
+        InlineKeyboardButton(text="🎙 Референсы", callback_data="seed:refs"),
+    )
+    b.row(InlineKeyboardButton(text="🏠 Меню", callback_data="menu:home"))
     return b.as_markup()
 
 
@@ -111,7 +200,6 @@ def search_results_kb(
         except ValueError:
             continue
         mark = "✅ " if model.id == selected_id else ""
-        # Encode direct id hash-safe lookup via search select
         b.row(
             InlineKeyboardButton(
                 text=f"{mark}{model.name} ({model.category})",

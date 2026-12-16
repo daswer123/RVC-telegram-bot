@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     device: Literal["auto", "cuda", "cpu"] = "auto"
     is_half: bool = True
 
+    # Enable Seed-VC zero-shot voice & singing conversion engine alongside RVC
+    enable_seed_vc: bool = True
+    # "singing_44k" (recommended: 44.1 kHz F0-conditioned + BigVGAN) or "speech_22k"
+    seed_vc_model: Literal["singing_44k", "speech_22k"] = "singing_44k"
+
     max_concurrent_jobs: int = Field(default=2, ge=1, le=16)
     max_user_queue: int = Field(default=3, ge=1, le=20)
     max_audio_duration_sec: int = Field(default=600, ge=10, le=3600)
@@ -55,6 +60,10 @@ class Settings(BaseSettings):
         return self.data_dir / "parodist.db"
 
     @property
+    def references_dir(self) -> Path:
+        return self.data_dir / "references"
+
+    @property
     def rvc_assets_dir(self) -> Path:
         return self.assets_dir / "rvc"
 
@@ -65,6 +74,10 @@ class Settings(BaseSettings):
     @property
     def uvr_assets_dir(self) -> Path:
         return self.assets_dir / "uvr"
+
+    @property
+    def seed_vc_assets_dir(self) -> Path:
+        return self.assets_dir / "seed_vc"
 
     def resolve_device(self) -> str:
         if self.device != "auto":
@@ -86,7 +99,9 @@ class Settings(BaseSettings):
             self.rvc_assets_dir,
             self.silero_assets_dir,
             self.uvr_assets_dir,
+            self.seed_vc_assets_dir,
             self.data_dir,
+            self.references_dir,
             self.temp_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)

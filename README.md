@@ -2,7 +2,7 @@
 
 # 🎭 Mr. Parodist v2.0
 
-**Твой 100% локальный open-source RVC + Silero TTS + AI-Cover Telegram-бот в одном Docker-контейнере**
+**Твой 100% локальный open-source RVC + Seed-VC + Silero TTS + AI-Cover Telegram-бот в одном Docker-контейнере**
 
 [![Version](https://img.shields.io/badge/version-2.0.0-blueviolet?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -10,7 +10,7 @@
 [![Docker](https://img.shields.io/badge/docker-GPU%20%7C%20CPU-2496ED?style=flat-square&logo=docker&logoColor=white)](#быстрый-старт-за-60-секунд)
 [![Local Only](https://img.shields.io/badge/cloud%20APIs-0%25%20local-success?style=flat-square)](#)
 
-Кинь голосовое, видео, трек или ссылку на YouTube — получи голос любого из 250+ персонажей за пару секунд.<br/>
+Кинь голосовое, видео, трек или ссылку на YouTube — получи голос любого из 250+ персонажей (**RVC**) или скопируй любой голос с 10-секундного референса без обучения (**Seed-VC 44.1 кГц**).<br/>
 **Ноль подписок. Ноль облачных ключей. Ноль `.bat`-костылей.**
 
 </div>
@@ -19,8 +19,8 @@
 
 | | | |
 |---|---|---|
-| **🎭 [250+ голосов из коробки](#пак-голосов-и-hot-reload)**<br/>Просто кинь папку в `MODELS/` и нажми `/reload` | **🎵 [AI-каверы в один клик](#что-умеет-бот)**<br/>Отправь песню или YouTube-ссылку — вокал сам отделится и сведётся | **🗣 [Silero TTS v5.6](#что-умеет-бот)**<br/>Свежая локальная озвучка текста + перенос в голос персонажа |
-| **⚡ [В 5× быстрее старт](#было-v1--стало-v2)**<br/>Веса живут в памяти, а не перезагружаются на каждый запрос | **🐳 [Один `docker compose up`](#быстрый-старт-за-60-секунд)**<br/>Готовые профили для NVIDIA GPU (CUDA 12.4) и CPU | **🔓 [Честный Open Source](#было-v1--стало-v2)**<br/>Вырезаны оплаты, подписки, Яндекс/Сбер TTS и вшитый «франкенштейн» `libs/` |
+| **🎭 [250+ голосов RVC](#пак-голосов-и-hot-reload)**<br/>Просто кинь папку в `MODELS/` и нажми `/reload` | **✨ [Seed-VC Zero-Shot 44.1k](#что-умеет-бот)**<br/>Скинь 5–20 сек референс — и пой/говори любым голосом без обучения | **🎵 [AI-каверы в один клик](#что-умеет-бот)**<br/>Отправь песню или YouTube-ссылку — вокал отделится и сведётся сам |
+| **🧠 [Умный VRAM-менеджер](#что-умеет-бот)**<br/>RVC и Seed-VC не сидят в GPU одновременно — живёт на 8–12 ГБ VRAM | **🐳 [Один `docker compose up`](#быстрый-старт-за-60-секунд)**<br/>Готовые профили для NVIDIA GPU (CUDA 12.4) и CPU | **🔓 [Честный Open Source](#было-v1--стало-v2)**<br/>Вырезаны оплаты, подписки, Яндекс/Сбер TTS и вшитый «франкенштейн» `libs/` |
 
 ---
 
@@ -40,6 +40,9 @@
 ---
 
 ## Что умеет бот
+
+### ✨ Zero-Shot пение и голос (`Seed-VC 44.1 кГц` + BigVGAN)
+Не хочешь обучать `.pth`-модель? Переключи движок на **Seed-VC** прямо в `/menu`, загрузи 5–20 секунд чистого голоса — и используй этот референс для **AI-каверов**, голосовых, видео и озвучки текста. Официальный singing-чекпоинт `seed-uvit-whisper-base` (44.1 кГц, F0-conditioned + BigVGAN) отлично держит ноты, вибрато и подачу, а при переключении между RVC и Seed-VC бот автоматически выгружает неактивную модель и чистит VRAM.
 
 ### 🎭 Конвертация голоса (`rvc-python`, RVC v1 & v2)
 Принимает **голосовые сообщения, аудиофайлы, обычные видео и Telegram-кружки**. Работает поверх чистой библиотеки [`daswer123/rvc-python`](https://github.com/daswer123/rvc-python) — поддерживает `RMVPE`, `Crepe`, `Harvest` и `PM`, автоопределение версии модели (v1/v2) и тонкую настройку `pitch`, `index_rate`, `protect`, `rms_mix_rate`.
@@ -151,6 +154,8 @@ MODELS/
 | `ADMIN_USER_IDS` | *(пусто)* | Кому разрешён `/reload` (пусто = всем допущенным) |
 | `DEVICE` | `auto` | `auto` \| `cuda` \| `cpu` |
 | `IS_HALF` | `true` | FP16 на GPU (быстрее и меньше VRAM) |
+| `ENABLE_SEED_VC` | `true` | Включить второй движок Seed-VC (Zero-Shot) рядом с RVC |
+| `SEED_VC_MODEL` | `singing_44k` | `singing_44k` (44.1 кГц F0 + BigVGAN) или `speech_22k` |
 | `MAX_CONCURRENT_JOBS` | `2` | Сколько задач обрабатываются одновременно |
 | `MAX_USER_QUEUE` | `3` | Максимум задач в очереди от одного пользователя |
 | `SILERO_RU_MODEL` | `v5_6_ru` | Модель Silero (`v5_6_ru` или `v4_ru`) |
@@ -170,6 +175,7 @@ MODELS/
 ## Благодарности
 
 - [rvc-python](https://github.com/daswer123/rvc-python) — чистый Python-движок RVC v1/v2 от автора проекта
+- [Seed-VC](https://github.com/Plachtaa/seed-vc) — zero-shot voice & singing conversion (44.1 кГц + BigVGAN)
 - [Silero Models](https://github.com/snakers4/silero-models) — локальный TTS v5.6
 - [python-audio-separator](https://github.com/karaokenerds/python-audio-separator) — разделение вокала и минуса
 - [Spotify Pedalboard](https://github.com/spotify/pedalboard) — студийные аудио-эффекты

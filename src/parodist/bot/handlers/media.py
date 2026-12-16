@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 router = Router(name="media")
 
 
-async def _run_rvc_pipeline(
+async def _run_voice_pipeline(
     message: Message,
     app: AppContext,
     input_media: Path | None,
@@ -31,38 +31,55 @@ async def _run_rvc_pipeline(
     assert message.from_user is not None
     user_id = message.from_user.id
     s = await app.db.get_settings(user_id)
-    char = app.catalog.get(s.character_id) or app.catalog.first()
+    use_seed_vc = app.vc.seed_vc_enabled and s.engine == "seed_vc"
 
-    if char is None:
-        await message.answer(
-            "📂 В папке <code>MODELS/</code> пока нет ни одной голосовой модели (.pth).\n"
-            "Добавь модель и нажми /reload."
-        )
-        return
+    char = None
+    ref = None
+    if use_seed_vc:
+        ref = await app.db.get_reference(user_id, s.reference_id)
+        if ref is None:
+            refs = await app.db.list_references(user_id)
+            ref = refs[0] if refs else None
+        if ref is None or not ref.file_path.is_file():
+            await message.answer(
+                "🎙 Для <b>Seed-VC</b> сначала загрузи голосовой референс (5–20 сек).\n"
+                "Открой /menu → <b>«➕ Добавить референс»</b>."
+            )
+            return
+        voice_label = f"{ref.name} (Seed-VC)"
+    else:
+        char = app.catalog.get(s.character_id) or app.catalog.first()
+        if char is None:
+            await message.answer(
+                "📂 В папке <code>MODELS/</code> пока нет ни одной RVC модели (.pth).\n"
+                "Добавь модель и нажми /reload — или переключись на <b>Seed-VC (Zero-Shot)</b> в /menu!"
+            )
+            return
+        voice_label = char.name
 
     cover_mode = force_cover or s.cover_mode
     status_msg = await message.answer("⏳ Ставлю задачу в очередь...")
-    work_dir = Path(tempfile.mkdtemp(prefix="rvc_", dir=app.settings.temp_dir))
+    work_dir = Path(tempfile.mkdtemp(prefix="vc_", dir=app.settings.temp_dir))
 
     try:
         async with app.queue.acquire(user_id) as pos:
             if pos > 0:
                 await status_msg.edit_text(f"⏳ В очереди (позиция #{pos})...")
 
-            title = char.name
+            title = voice_label
             if youtube_url:
                 await status_msg.edit_text("📥 Скачиваю аудио с YouTube...")
                 src_wav, yt_title = await download_youtube_audio(
                     youtube_url, work_dir / "yt", app.settings.max_audio_duration_sec
                 )
-                title = f"{yt_title} ({char.name} AI Cover)"
+                title = f"{yt_title} ({voice_label} AI Cover)"
             else:
                 assert input_media is not None
                 await status_msg.edit_text("🔄 Подготавливаю аудио...")
                 src_wav = work_dir / "source.wav"
                 await audio_tools.to_wav(input_media, src_wav)
                 if message.audio and message.audio.title:
-                    title = f"{message.audio.title} ({char.name})"
+                    title = f"{message.audio.title} ({voice_label})"
 
             dur = await audio_tools.probe_duration(src_wav)
             if dur > app.settings.max_audio_duration_sec:
@@ -84,23 +101,41 @@ async def _run_rvc_pipeline(
                 vocal_input = stems.vocals
                 instrumental_wav = stems.instrumental
 
-            await status_msg.edit_text(
-                f"🎭 Преобразую голос в <b>{char.name}</b> ({s.f0_method}, pitch {s.pitch:+d})..."
-            )
             converted_wav = work_dir / "converted.wav"
-            await asyncio.to_thread(
-                app.rvc.convert,
-                vocal_input,
-                converted_wav,
-                char.pth_path,
-                char.index_path,
-                s.pitch,
-                s.f0_method,
-                s.index_rate,
-                s.filter_radius,
-                s.rms_mix_rate,
-                s.protect,
-            )
+            if use_seed_vc and ref is not None:
+                await status_msg.edit_text(
+                    f"✨ Конвертирую через <b>Seed-VC 44.1k</b> под референс <b>{ref.name}</b> "
+                    f"({s.seed_diffusion_steps} шагов)..."
+                )
+                await asyncio.to_thread(
+                    app.vc.convert_seed_vc,
+                    vocal_input,
+                    converted_wav,
+                    ref.file_path,
+                    s.seed_diffusion_steps,
+                    s.seed_cfg_rate,
+                    s.seed_auto_f0_adjust,
+                    s.seed_semi_tone_shift,
+                )
+            else:
+                assert char is not None
+                await status_msg.edit_text(
+                    f"🎭 Преобразую голос через <b>RVC</b> в <b>{char.name}</b> "
+                    f"({s.f0_method}, pitch {s.pitch:+d})..."
+                )
+                await asyncio.to_thread(
+                    app.vc.convert_rvc,
+                    vocal_input,
+                    converted_wav,
+                    char.pth_path,
+                    char.index_path,
+                    s.pitch,
+                    s.f0_method,
+                    s.index_rate,
+                    s.filter_radius,
+                    s.rms_mix_rate,
+                    s.protect,
+                )
 
             final_wav = converted_wav
             if s.effects.any_enabled():
@@ -129,7 +164,7 @@ async def _run_rvc_pipeline(
                 await message.answer_audio(
                     audio=FSInputFile(mixed_mp3),
                     title=title,
-                    caption=f"🎵 AI-кавер · <b>{char.name}</b>",
+                    caption=f"🎵 AI-кавер · <b>{voice_label}</b>",
                 )
             elif is_video and input_media is not None:
                 await status_msg.edit_text("🎬 Собираю видео с новым голосом...")
@@ -140,14 +175,14 @@ async def _run_rvc_pipeline(
                 else:
                     await message.answer_video(
                         video=FSInputFile(out_mp4),
-                        caption=f"🎭 {char.name}",
+                        caption=f"🎭 {voice_label}",
                     )
             elif s.output_format == "voice" and message.voice is not None:
                 out_ogg = work_dir / "result.ogg"
                 await audio_tools.to_ogg_opus(final_wav, out_ogg)
                 await message.answer_voice(
                     voice=FSInputFile(out_ogg),
-                    caption=f"🎭 {char.name}",
+                    caption=f"🎭 {voice_label}",
                 )
             else:
                 out_mp3 = work_dir / "result.mp3"
@@ -155,7 +190,7 @@ async def _run_rvc_pipeline(
                 await message.answer_audio(
                     audio=FSInputFile(out_mp3),
                     title=title,
-                    caption=f"🎭 {char.name}",
+                    caption=f"🎭 {voice_label}",
                 )
 
             await status_msg.delete()
@@ -192,7 +227,7 @@ async def handle_media(message: Message, app: AppContext) -> None:
     local_path = dl_dir / f"in{ext}"
     await message.bot.download_file(tg_file.file_path, destination=local_path)
 
-    await _run_rvc_pipeline(
+    await _run_voice_pipeline(
         message=message,
         app=app,
         input_media=local_path,
@@ -207,8 +242,7 @@ async def handle_youtube_link(message: Message, app: AppContext) -> None:
     url = extract_youtube_url(message.text or "")
     if not url:
         return
-    # YouTube links default to AI cover mode so songs automatically split vocals + instrumental
-    await _run_rvc_pipeline(
+    await _run_voice_pipeline(
         message=message,
         app=app,
         input_media=None,

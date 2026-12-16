@@ -33,6 +33,7 @@ RUN printf "torch==2.4.1+cpu\ntorchaudio==2.4.1+cpu\n" > /tmp/torch-constraints.
     pip install --extra-index-url https://download.pytorch.org/whl/cpu \
         -c /tmp/torch-constraints.txt \
         -r requirements.txt && \
+    pip install --no-deps seed-vc==0.4.3 && \
     rm -f /tmp/torch-constraints.txt
 
 COPY pyproject.toml ./
@@ -80,6 +81,7 @@ RUN printf "torch==2.4.1+cu124\ntorchaudio==2.4.1+cu124\n" > /tmp/torch-constrai
     python -m pip install --extra-index-url https://download.pytorch.org/whl/cu124 \
         -c /tmp/torch-constraints.txt \
         -r requirements.txt && \
+    python -m pip install --no-deps seed-vc==0.4.3 && \
     rm -f /tmp/torch-constraints.txt
 
 COPY pyproject.toml ./

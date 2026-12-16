@@ -91,7 +91,9 @@ async def msg_tts_text(message: Message, state: FSMContext, app: AppContext) -> 
     await state.clear()
     user_id = message.from_user.id
     s = await app.db.get_settings(user_id)
-    char = app.catalog.get(s.character_id)
+    use_seed_vc = app.vc.seed_vc_enabled and s.engine == "seed_vc"
+    char = app.catalog.get(s.character_id) if not use_seed_vc else None
+    ref = await app.db.get_reference(user_id, s.reference_id) if use_seed_vc else None
 
     status_msg = await message.answer("⏳ Ставлю задачу озвучки в очередь...")
     work_dir = Path(tempfile.mkdtemp(prefix="tts_", dir=app.settings.temp_dir))
@@ -119,11 +121,27 @@ async def msg_tts_text(message: Message, state: FSMContext, app: AppContext) -> 
                 await audio_tools.to_wav(sped_mp3, sped_wav)
                 current_wav = sped_wav
 
-            if char is not None:
+            if use_seed_vc and ref is not None and ref.file_path.is_file():
+                await status_msg.edit_text(
+                    f"✨ Переношу речь в референс <b>{ref.name}</b> (Seed-VC)..."
+                )
+                vc_wav = work_dir / "seed_vc.wav"
+                await asyncio.to_thread(
+                    app.vc.convert_seed_vc,
+                    current_wav,
+                    vc_wav,
+                    ref.file_path,
+                    s.seed_diffusion_steps,
+                    s.seed_cfg_rate,
+                    s.seed_auto_f0_adjust,
+                    s.seed_semi_tone_shift,
+                )
+                current_wav = vc_wav
+            elif char is not None:
                 await status_msg.edit_text(f"🎭 Переношу голос в <b>{char.name}</b> (RVC)...")
                 rvc_wav = work_dir / "rvc.wav"
                 await asyncio.to_thread(
-                    app.rvc.convert,
+                    app.vc.convert_rvc,
                     current_wav,
                     rvc_wav,
                     char.pth_path,
@@ -143,7 +161,12 @@ async def msg_tts_text(message: Message, state: FSMContext, app: AppContext) -> 
                 await asyncio.to_thread(apply_effects, current_wav, fx_wav, s.effects)
                 current_wav = fx_wav
 
-            label = char.name if char else f"Silero ({s.silero_speaker})"
+            if use_seed_vc and ref is not None:
+                label = f"{ref.name} (Seed-VC)"
+            elif char is not None:
+                label = char.name
+            else:
+                label = f"Silero ({s.silero_speaker})"
             if s.output_format == "voice":
                 out_file = work_dir / "result.ogg"
                 await audio_tools.to_ogg_opus(current_wav, out_file)

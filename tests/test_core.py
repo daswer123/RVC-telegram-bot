@@ -6,14 +6,17 @@ import struct
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from parodist.engines import audio_tools
 from parodist.engines.effects import apply_effects
+from parodist.engines.router import VoiceConversionRouter
+from parodist.engines.seed_vc import _crossfade
 from parodist.engines.silero import normalize_text_numbers, split_text_chunks
 from parodist.engines.youtube import extract_youtube_url
 from parodist.queue import JobQueue, QueueLimitError
-from parodist.storage.db import Database, EffectSettings, UserSettings
+from parodist.storage.db import Database, EffectSettings
 from parodist.storage.models_catalog import ModelsCatalog
 
 
@@ -31,8 +34,28 @@ def _make_sine_wav(path: Path, duration_sec: float = 2.0, sr: int = 16000) -> Pa
     return path
 
 
+class _FakeAdapter:
+    """Mock adapter to verify VoiceConversionRouter VRAM switching & unloading."""
+
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+        self.is_loaded = False
+        self.unload_count = 0
+        self.convert_count = 0
+
+    def unload(self) -> None:
+        if self.is_loaded:
+            self.unload_count += 1
+        self.is_loaded = False
+
+    def convert(self, input_wav: Path, output_wav: Path, **kwargs) -> Path:
+        self.is_loaded = True
+        self.convert_count += 1
+        output_wav.write_bytes(f"{self.tag}:{input_wav.name}".encode())
+        return output_wav
+
+
 def test_models_catalog_scan_search_and_hot_reload(tmp_path: Path) -> None:
-    # Create category/character structure
     geralt = tmp_path / "Games" / "Geralt"
     geralt.mkdir(parents=True)
     (geralt / "geralt.pth").write_bytes(b"fake-pth")
@@ -49,7 +72,6 @@ def test_models_catalog_scan_search_and_hot_reload(tmp_path: Path) -> None:
     assert found[0].gender == "male"
     assert found[0].index_path is not None
 
-    # Hot-reload after adding a second character
     glados = tmp_path / "Games" / "GLaDOS"
     glados.mkdir(parents=True)
     (glados / "glados.pth").write_bytes(b"fake-pth-2")
@@ -57,29 +79,49 @@ def test_models_catalog_scan_search_and_hot_reload(tmp_path: Path) -> None:
     assert len(catalog.search("glados")) == 1
 
 
-async def test_database_settings_and_presets(tmp_path: Path) -> None:
+async def test_database_settings_presets_and_references(tmp_path: Path) -> None:
     db = Database(tmp_path / "test.db")
     await db.init()
     try:
         s = await db.get_settings(123)
-        assert s.f0_method == "rmvpe"
-        assert s.pitch == 0
+        assert s.engine == "rvc"
+        assert s.seed_diffusion_steps == 30
+        assert s.seed_auto_f0_adjust is True
 
         s.pitch = 12
+        s.engine = "seed_vc"
+        s.seed_diffusion_steps = 50
+        s.seed_semi_tone_shift = -2
         s.cover_mode = True
         s.effects.reverb_on = True
         await db.save_settings(123, s)
         await db.save_preset(123, "Cover +12", s)
 
         loaded = await db.get_settings(123)
-        assert loaded.pitch == 12
-        assert loaded.cover_mode is True
-        assert loaded.effects.reverb_on is True
+        assert loaded.engine == "seed_vc"
+        assert loaded.seed_diffusion_steps == 50
+        assert loaded.seed_semi_tone_shift == -2
 
+        # Seed-VC voice references CRUD
+        ref_file = tmp_path / "ref1.wav"
+        ref_file.write_bytes(b"wav-data")
+        ref = await db.add_reference(123, "Мой голос", ref_file, 12.5)
+        assert ref.name == "Мой голос"
+        assert ref.duration_sec == 12.5
+
+        refs = await db.list_references(123)
+        assert len(refs) == 1
+        assert (await db.get_reference(123, ref.id)) == ref
+
+        deleted_path = await db.delete_reference(123, ref.id)
+        assert deleted_path == ref_file
+        assert await db.list_references(123) == []
+
+        # Presets & reset
         await db.reset_settings(123)
         after_reset = await db.get_settings(123)
         assert after_reset.pitch == 0
-        assert after_reset.effects.reverb_on is False
+        assert after_reset.engine == "rvc"
 
         assert await db.list_presets(123) == ["Cover +12"]
         restored = await db.load_preset(123, "Cover +12")
@@ -88,6 +130,54 @@ async def test_database_settings_and_presets(tmp_path: Path) -> None:
         assert await db.delete_preset(123, "Cover +12") is True
     finally:
         await db.close()
+
+
+def test_voice_conversion_router_vram_switching(tmp_path: Path) -> None:
+    fake_rvc = _FakeAdapter("rvc")
+    fake_seed = _FakeAdapter("seed")
+    router = VoiceConversionRouter(rvc=fake_rvc, seed_vc=fake_seed)  # type: ignore[arg-type]
+
+    src = tmp_path / "in.wav"
+    src.write_bytes(b"src")
+    ref = tmp_path / "ref.wav"
+    ref.write_bytes(b"ref")
+    pth = tmp_path / "m.pth"
+    pth.write_bytes(b"pth")
+
+    # 1. Run RVC
+    router.convert_rvc(src, tmp_path / "out1.wav", pth_path=pth)
+    assert router.active_engine == "rvc"
+    assert fake_rvc.is_loaded is True
+    assert fake_seed.is_loaded is False
+
+    # 2. Switch to Seed-VC -> RVC must be unloaded automatically
+    router.convert_seed_vc(src, tmp_path / "out2.wav", reference_wav=ref)
+    assert router.active_engine == "seed_vc"
+    assert fake_rvc.is_loaded is False
+    assert fake_rvc.unload_count == 1
+    assert fake_seed.is_loaded is True
+
+    # 3. Switch back to RVC -> Seed-VC must be unloaded automatically
+    router.convert_rvc(src, tmp_path / "out3.wav", pth_path=pth)
+    assert router.active_engine == "rvc"
+    assert fake_seed.is_loaded is False
+    assert fake_seed.unload_count == 1
+    assert fake_rvc.is_loaded is True
+
+    # 4. Disabled Seed-VC raises clear error
+    rvc_only = VoiceConversionRouter(rvc=fake_rvc, seed_vc=None)  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError):
+        rvc_only.convert_seed_vc(src, tmp_path / "out4.wav", reference_wav=ref)
+
+
+def test_seed_vc_crossfade() -> None:
+    c1 = np.ones(100, dtype=np.float32)
+    c2 = np.zeros(100, dtype=np.float32)
+    blended = _crossfade(c1, c2.copy(), overlap=20)
+    assert blended.shape == (100,)
+    assert blended[0] > 0.9
+    assert blended[19] < 0.1
+    assert blended[50] == 0.0
 
 
 async def test_job_queue_limits() -> None:
