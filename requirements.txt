@@ -1,0 +1,26 @@
+# Telegram Bot & Core
+aiogram==3.17.0
+aiosqlite==0.20.0
+pydantic==2.10.6
+pydantic-settings==2.7.1
+httpx==0.28.1
+tqdm==4.67.1
+Pillow==11.1.0
+
+# Clean RVC Engine (daswer123/rvc-python)
+setuptools==75.8.0
+rvc-python==0.1.5
+
+# Clean Audio Separation (UVR5 / MDX / Demucs)
+audio-separator==0.28.5
+
+# Silero TTS helpers
+num2words==0.5.14
+
+# Studio Audio Effects & YouTube
+pedalboard==0.9.16
+yt-dlp==2025.1.26
+
+# Dev / Tests
+pytest==8.3.4
+pytest-asyncio==0.25.3

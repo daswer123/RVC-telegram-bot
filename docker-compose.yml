@@ -1,0 +1,72 @@
+services:
+  # Default GPU service (NVIDIA Container Toolkit required)
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: gpu
+    image: mr-parodist:2.0-gpu
+    container_name: mr-parodist-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DEVICE: ${DEVICE:-auto}
+      IS_HALF: ${IS_HALF:-true}
+      MODELS_DIR: /app/MODELS
+      ASSETS_DIR: /app/assets
+      DATA_DIR: /app/data
+    volumes:
+      - ./MODELS:/app/MODELS
+      - ./assets:/app/assets
+      - ./data:/app/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # CPU-only profile: `docker compose --profile cpu up -d --build bot-cpu`
+  bot-cpu:
+    profiles: ["cpu"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cpu
+    image: mr-parodist:2.0-cpu
+    container_name: mr-parodist-bot-cpu
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DEVICE: cpu
+      IS_HALF: "false"
+      MODELS_DIR: /app/MODELS
+      ASSETS_DIR: /app/assets
+      DATA_DIR: /app/data
+    volumes:
+      - ./MODELS:/app/MODELS
+      - ./assets:/app/assets
+      - ./data:/app/data
+
+  # One-shot bootstrap service: `docker compose --profile bootstrap run --rm bootstrap`
+  bootstrap:
+    profiles: ["bootstrap"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: cpu
+    image: mr-parodist:2.0-cpu
+    env_file:
+      - .env
+    environment:
+      ASSETS_DIR: /app/assets
+      MODELS_DIR: /app/MODELS
+      DATA_DIR: /app/data
+    volumes:
+      - ./MODELS:/app/MODELS
+      - ./assets:/app/assets
+      - ./data:/app/data
+    command: ["python", "scripts/bootstrap.py"]
